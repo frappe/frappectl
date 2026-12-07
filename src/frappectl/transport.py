@@ -36,6 +36,13 @@ _DEBUG_BODY_LIMIT = 2000
 # exactly these; anything else is refused before it reaches the wire.
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
+MCP_PATH = "/api/v2/mcp"
+MCP_PROTOCOL_VERSION = "2026-07-28"
+# MCP methods that only read. A read-only profile may send these, though each is a POST.
+_MCP_READ_METHODS = frozenset(
+    {"skills/list", "skills/get", "resources/read", "resources/directory/read"}
+)
+
 
 def _auth_header(token_type: str, token: str) -> str:
     """The Authorization header value for a credential.
@@ -279,6 +286,54 @@ class FrappeTransport:
         except httpx2.HTTPError as e:
             raise FrappeError(f"Could not reach {self.site}: {e}") from e
         return self.handle_response(response)
+
+    def request_mcp(
+        self, method: str, params: dict[str, Any], *, name: str | None = None
+    ) -> dict[str, Any]:
+        """Send one stateless MCP request to the site and return its result.
+
+        ``name`` goes in the ``Mcp-Name`` header, which the server requires for
+        ``resources/read``.
+        """
+        if self.read_only and method not in _MCP_READ_METHODS:
+            raise FrappeError(
+                f"Refusing to send MCP {method}: this profile is read-only."
+            )
+        headers = {"MCP-Protocol-Version": MCP_PROTOCOL_VERSION, "Mcp-Method": method}
+        if name is not None:
+            headers["Mcp-Name"] = name
+        meta = {
+            "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": {**params, "_meta": meta},
+        }
+        try:
+            resp = self._send("POST", MCP_PATH, json=payload, headers=headers)
+        except httpx2.HTTPError as e:
+            raise FrappeError(f"Could not reach {self.site}: {e}") from e
+
+        body = _safe_json(resp)
+        error = body.get("error") if isinstance(body, dict) else None
+        if isinstance(error, dict) and resp.status_code != 401:
+            message = error.get("message")
+            raise self._server_error(
+                _strip_control(message)
+                if isinstance(message, str) and message
+                else f"HTTP {resp.status_code}",
+                resp.status_code,
+                body,
+            )
+        # _handle gives a 401 the login hint, and reads v2 errors from a site without the endpoint.
+        self._handle(resp)
+        result = body.get("result") if isinstance(body, dict) else None
+        if not isinstance(result, dict):
+            raise FrappeError("The server returned an unexpected MCP response.")
+        return result
 
     def send(self, method: str, path: str, **kwargs: Any) -> httpx2.Response:
         """Send one policy-checked request and return its undecoded response."""

@@ -90,8 +90,9 @@ DISCOVER METHODS
 SKILLS
   A skill gives instructions for one kind of task. When a task matches a skill,
   read it before you start, and follow it.
-  frappectl skill list                                          # skills you can read
-  frappectl skill show frappe/print-formats                     # the instructions
+  frappectl skill list                                          # skills the site's apps ship
+  frappectl skill show frappe/print-formats                     # its SKILL.md
+  frappectl skill files frappe/print-formats                    # the files in its folder
   frappectl skill show frappe/print-formats --file references/x.md   # a file the skill mentions
 
 RAW API

@@ -158,11 +158,14 @@ class FrappeClient:
     def discovery_supported(self) -> bool:
         return self.discovery.supported()
 
-    def skill_list(self) -> Any:
+    def skill_list(self) -> list[Document]:
         return self.skills.list()
 
-    def skill_show(self, name: str, file: str | None = None) -> Any:
-        return self.skills.show(name, file)
+    def skill_get(self, name: str) -> Document:
+        return self.skills.get(name)
+
+    def skill_read(self, name: str, file: str = "SKILL.md") -> Document:
+        return self.skills.read(name, file)
 
     def call_document_method(
         self,
