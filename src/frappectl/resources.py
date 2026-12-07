@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import time
 from typing import Any, BinaryIO, cast
+from urllib.parse import quote, unquote
 
-from .errors import FrappeError
+from .errors import FrappeError, UsageError
 from .output import err_console
 from .site import endpoint_path
 from .transport import (
@@ -219,6 +220,47 @@ class DiscoveryAPI:
             if e.status_code == 404:
                 return False
             raise
+
+
+class SkillsAPI:
+    """The MCP Skills extension: skills that installed apps ship in their skills/ folder."""
+
+    def __init__(self, transport: FrappeTransport):
+        self._transport = transport
+
+    def list(self) -> list[dict[str, Any]]:
+        skills: list[dict[str, Any]] = []
+        params: dict[str, Any] = {}
+        while True:
+            result = self._transport.request_mcp("skills/list", params)
+            skills += result.get("skills") or []
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return skills
+            params = {"cursor": cursor}
+
+    def get(self, name: str) -> dict[str, Any]:
+        result = self._transport.request_mcp("skills/get", {"uri": skill_uri(name)})
+        return cast("dict[str, Any]", result["skill"])
+
+    def read(self, name: str, file: str = "SKILL.md") -> dict[str, Any]:
+        uri = skill_uri(name, file)
+        result = self._transport.request_mcp("resources/read", {"uri": uri}, name=uri)
+        return cast("dict[str, Any]", result["contents"][0])
+
+
+def skill_uri(name: str, file: str = "SKILL.md") -> str:
+    """The ``skill://`` URI of a file in the skill ``<app>/<skill>``, encoded as the server expects."""
+    app, _, folder = name.strip("/").partition("/")
+    if not app or not folder:
+        raise UsageError(f"Skill name must look like <app>/<skill>, not {name!r}.")
+    path = folder + "/" + file.strip("/")
+    return f"skill://{app}/{quote(path, safe='/')}"
+
+
+def skill_name(uri: str) -> str:
+    """The ``<app>/<skill>`` name of a skill, from the URI of its SKILL.md."""
+    return unquote(uri.removeprefix("skill://")).removesuffix("/SKILL.md")
 
 
 class FilesAPI:
