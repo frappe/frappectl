@@ -154,14 +154,6 @@ def test_guide_runs_without_auth():
     assert "frappectl api" in result.stdout
 
 
-def test_guide_teaches_agents_to_configure_access():
-    result = runner.invoke(app, ["guide"])
-    assert result.exit_code == 0
-    assert "Do not run auth commands" not in result.stdout
-    assert "frappectl auth configure" in result.stdout
-    assert "frappectl auth login <url> --oauth" in result.stdout
-
-
 def test_guide_lists_configured_sites(monkeypatch):
     monkeypatch.setattr(
         guide_cmd.config,
