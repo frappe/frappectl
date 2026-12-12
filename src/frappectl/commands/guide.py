@@ -26,8 +26,7 @@ _SKILLS_MARKER = "<<SKILLS>>"
 
 GUIDE = r"""frappectl - an agent client for the Frappe REST API v2.
 
-Use --json or pipe the output to get clean JSON. Errors and --debug traces go to
-stderr.
+Add --json to get JSON output.
 
 SITE ACCESS
   Pass -s <profile> when the task names a site.
@@ -35,44 +34,31 @@ SITE ACCESS
   Configured profiles:
 <<SITES>>
 
-  frappectl auth list                                  # stored profiles
   frappectl auth whoami -s <profile>                   # check the site and user
-  frappectl auth configure <profile> --name <new> --description "..."
-  frappectl auth configure <profile> --read-only|--writable
-  frappectl auth default <profile>
-  frappectl auth logout <profile>                      # remove a profile
-  frappectl auth login <url> --oauth --name <profile> --description "..."
 
-  Always log in with --oauth. OAuth stores no secret, and its tokens refresh
-  automatically. It needs a terminal and a browser; over SSH, the human pastes
-  the redirect URL back into the terminal. If you do not have a terminal, ask
-  the human to run the auth login command above. Do not put
-  credentials in command arguments, files or logs.
+  Do not put credentials in command arguments, files or logs.
 
 ORIENT YOURSELF (do this before you guess a field name or a DocType name)
   frappectl doctype list                           # all DocTypes on the site
   frappectl doctype list --module HR --custom      # a smaller list
-  frappectl doctype show "Sales Invoice"           # Get fields, their types, permissions, basic metadata.
-  frappectl doctype show "Sales Invoice" --raw     # the full raw metadata. ONLY use this for scripting.
+  frappectl doctype show "Sales Invoice"           # fields, types and permissions
 
-DOCUMENTS (create, read, update, delete, and lifecycle)
+DOCUMENTS
   frappectl doc list "Sales Invoice" -f status=Overdue -f 'grand_total>1000' \
     --fields name,customer,grand_total --order-by 'creation desc' --limit 50
   frappectl doc list "Sales Invoice" --all --json          # read all pages
   frappectl doc get "Sales Invoice" SINV-0001
   frappectl doc create ToDo --set description="Follow up" --set priority=High
   cat invoice.json | frappectl doc create "Sales Invoice"  # JSON for child tables and nested data
-  frappectl doc update ToDo abc123 --set status=Closed     # fails on a concurrent edit, use --force to overwrite
+  frappectl doc update ToDo abc123 --set status=Closed
   frappectl doc delete ToDo abc123
   frappectl doc submit|cancel|amend "Sales Invoice" SINV-0001
 
-  To filter, repeat -f field=value. The operators >, <, >=, <=, and like also
-  work. For other operators, use --filters-json
+  For operators other than =, >, <, >=, <= and like, use --filters-json
   '[["status","in",["Paid","Overdue"]]]'.
 
-  Respect the field rules that `doctype show` gives. The desk UI evaluates
-  depends_on, mandatory_depends_on and read_only_depends_on, but the
-  server does not, so check them yourself before you write.
+  The server does not check depends_on, mandatory_depends_on and
+  read_only_depends_on. Check them yourself before you write.
 
 REPORTS AND READ-ONLY SQL
   frappectl report run "Accounts Receivable" -f company="Frappe" --json
@@ -80,38 +66,29 @@ REPORTS AND READ-ONLY SQL
 
 FILES
   frappectl file upload ./contract.pdf --doctype "Sales Invoice" --name SINV-0001 --private
-  frappectl file download <File name|/files/url> -o out.pdf   # '-o -' writes to stdout
+  frappectl file download <File name|/files/url> -o out.pdf
 
 DISCOVER METHODS
-  A method has one of two kinds. An rpc method is a dotted path. A doctype
-  method is a controller method that runs against an existing document. Each
-  listing shows the kind and a `ref` that works for both kinds.
-  frappectl method search --query="unread"           # search both kinds
-  frappectl method list                              # global rpc and doctype index
-  frappectl method list --doctype "User"             # methods on one DocType, read from the site
-  frappectl method show frappe.tests.test_api.test   # rpc detail: parameters and endpoint
-  frappectl method show --doctype "User" add_comment # doctype method detail
-  frappectl method call gameplan.api.get_unread_count -F project=1   # call an rpc method
+  An rpc method is a dotted path. A doctype method runs on one document.
+  frappectl method search --query="unread"
+  frappectl method list --doctype "User"
+  frappectl method show frappe.tests.test_api.test
+  frappectl method show --doctype "User" add_comment
+  frappectl method call gameplan.api.get_unread_count -F project=1 --method GET
   frappectl method call add_comment --doctype "User" --name Administrator -F comment_type=Comment
 
 SKILLS
-  A skill gives instructions for one kind of task. When a task matches a skill,
-  read it before you start, and follow it. Read it from a site that has it.
-
-  Skills on the configured sites. A skill without a [site list] is on all
-  sites that have skills:
+  When a task matches a skill, read the skill before you start, and follow it.
+  A skill without a [site list] is on all sites that have skills:
 <<SKILLS>>
 
-  frappectl skill list                                          # skills the site's apps ship
-  frappectl skill show frappe/print-formats                     # its SKILL.md
-  frappectl skill files frappe/print-formats                    # the files in its folder
-  frappectl skill show frappe/print-formats --file references/x.md   # a file the skill mentions
+  frappectl skill show frappe/print-formats
+  frappectl skill files frappe/print-formats
+  frappectl skill show frappe/print-formats --file references/x.md
 
 RAW API
   frappectl api method/frappe.client.get_count -F doctype=User    # -F sends a typed value, -f sends a string
   frappectl api method/frappe.client.get_list -F doctype=User -F 'filters:={"enabled":1}'  # := sends raw JSON
-  frappectl api method/gameplan.api.get_unread_count
-  frappectl api document/ToDo --method GET
 """
 
 
@@ -134,7 +111,7 @@ def render_sites(only: str | None = None) -> str:
     """Indented listing of stored profiles, one site per line."""
     profiles, default = _profiles(only)
     if not profiles:
-        return "    (none configured. See the auth commands below.)"
+        return "    (none configured. Ask the human to run frappectl auth login.)"
     lines = []
     for name, info in profiles.items():
         parts = [f"    - {name}: {info.get('site', '')}"]
