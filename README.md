@@ -6,8 +6,7 @@
 
 A command-line REST API v2 client for Frappe v16+ — built for humans and AI agents.
 
-Using an agent? Start with `frappectl guide`. It fits site selection, core verbs,
-filtering and the raw-API escape hatch on one screen.
+Using an agent? Start with `frappectl guide`.
 
 ```sh
 frappectl auth login https://erp.example.com --oauth # browser login → OS keyring
@@ -96,9 +95,7 @@ also works and skips the paste.
 ### Read-only profiles
 
 A new profile is read-only by default and refuses every unsafe HTTP method **before
-the request leaves your machine**. This removes the obvious production footgun: an
-exploratory command can't accidentally mutate the site. Choose `--writable` during
-login to opt out.
+the request leaves your machine**. Choose `--writable` during login to opt out.
 
 ```sh
 frappectl auth login https://prod.example.com --name prod
@@ -106,10 +103,6 @@ frappectl auth login https://dev.example.com --name dev --writable
 frappectl auth configure prod --read-only             # lock an existing profile
 frappectl auth configure prod --writable              # allow writes again
 ```
-
-This blocks `doc create/update/delete/submit`, `file upload`, and method calls through
-`api`/`method`. Reads such as `doc list/get`, `doctype show`, and `report run` keep
-working.
 
 For environment-variable auth, set `FRAPPE_READ_ONLY=1`. To invoke a whitelisted read
 method, make the safe verb explicit: `frappectl api method/… -X GET`.
@@ -137,15 +130,9 @@ The site must run a Frappe version that records agents. Other sites ignore the h
 - TTY → rich tables and colours.
 - Pipe or `--json` → clean JSON on stdout. Logs and errors stay on stderr, so piping to
   `jq` is safe.
-- Mutations → the CLI itself never prompts. Confirmation is the job of the caller,
-  whether that is you or an agent harness. Use a read-only profile to make mistakes
-  impossible on sites that matter.
+- Mutations → the CLI never prompts. Use a read-only profile to prevent writes.
 - Exit codes → `0` success, `1` failure, `2` usage error.
-- `--debug` → traces method, URL and headers to stderr. Credentials are redacted. For
-  endpoints that expose it, such as `doc list`, it also prints server-side SQL.
-
-Server error detail is plain text; HTML is stripped. `--debug` never touches stdout, so
-it won't corrupt `--json` output.
+- `--debug` → traces method, URL and headers to stderr. Credentials are redacted.
 
 ## Commands
 
@@ -162,10 +149,10 @@ it won't corrupt `--json` output.
 | `frappectl query <sql>` | Run read-only SQL through System Console and print a table. Requires System Manager or Administrator. |
 | `frappectl method search\|list\|show` | Discover whitelisted methods (RPC paths and doctype methods). |
 | `frappectl method call <path>` | Invoke an RPC method; add `--doctype/--name` to call a doctype method. |
-| `frappectl skill list\|show\|files <name>` | List and read the skills that the site's apps ship, through the MCP Skills extension; `show --file <path>` reads a file of the skill. |
+| `frappectl skill list\|show\|files <name>` | List and read the skills that the site's apps ship. |
 | `frappectl file upload\|download` | Transfer files; upload supports `--doctype/--name` and `--private`. |
 | `frappectl api <path>` | Call raw v2 APIs: `frappectl api method/<path> -F key=value`. |
-| `frappectl guide` | Print the agent primer, with the skills of each configured site. Skills are cached for a day in `~/.cache/frappe/skills.json`. A site that cannot be read does not stop it. |
+| `frappectl guide` | Print the agent primer, with the skills of each configured site. |
 | `frappectl assistant [pi\|claude\|codex\|flow]` | Launch a coding agent configured as a Frappe assistant. |
 | `frappectl update` | Self-upgrade via `uv tool upgrade`. |
 
