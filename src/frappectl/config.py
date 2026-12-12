@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
@@ -127,11 +128,20 @@ class JsonConfigStore:
             pass
 
 
+# Keyring backends, such as Secret Service over D-Bus, are not safe to call from
+# many threads at once. The guide reads several profiles in parallel.
+_KEYRING_LOCK = threading.RLock()
+
+
 class KeyringSecretStore:
     def __init__(self, keyring_factory: Callable[[], ModuleType] | None = None):
         self._keyring_factory = keyring_factory or _keyring
 
     def get(self, profile: str) -> str | None:
+        with _KEYRING_LOCK:
+            return self._get(profile)
+
+    def _get(self, profile: str) -> str | None:
         kr = self._keyring_factory()
         try:
             secret = cast("str | None", kr.get_password(KEYRING_SERVICE, profile))
@@ -152,7 +162,8 @@ class KeyringSecretStore:
     def set(self, profile: str, secret: str) -> None:
         kr = self._keyring_factory()
         try:
-            kr.set_password(KEYRING_SERVICE, profile, secret)
+            with _KEYRING_LOCK:
+                kr.set_password(KEYRING_SERVICE, profile, secret)
         except Exception as e:
             raise ConfigError(
                 "Could not store credentials in the OS keyring "
@@ -163,8 +174,9 @@ class KeyringSecretStore:
 
     def delete(self, profile: str) -> None:
         kr = self._keyring_factory()
-        self._delete_from(kr, KEYRING_SERVICE, profile)
-        self._delete_from(kr, _LEGACY_KEYRING_SERVICE, profile)
+        with _KEYRING_LOCK:
+            self._delete_from(kr, KEYRING_SERVICE, profile)
+            self._delete_from(kr, _LEGACY_KEYRING_SERVICE, profile)
 
     @staticmethod
     def _delete_from(kr: ModuleType, service: str, profile: str) -> None:
