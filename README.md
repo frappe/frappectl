@@ -165,7 +165,7 @@ it won't corrupt `--json` output.
 | `frappectl skill list\|show\|files <name>` | List and read the skills that the site's apps ship, through the MCP Skills extension; `show --file <path>` reads a file of the skill. |
 | `frappectl file upload\|download` | Transfer files; upload supports `--doctype/--name` and `--private`. |
 | `frappectl api <path>` | Call raw v2 APIs: `frappectl api method/<path> -F key=value`. |
-| `frappectl guide` | Print the agent primer; no site or authentication needed. |
+| `frappectl guide` | Print the agent primer, with the skills of each configured site. Skills are cached for a day in `~/.cache/frappe/skills.json`. A site that cannot be read does not stop it. |
 | `frappectl assistant [pi\|claude\|codex\|flow]` | Launch a coding agent configured as a Frappe assistant. |
 | `frappectl update` | Self-upgrade via `uv tool upgrade`. |
 

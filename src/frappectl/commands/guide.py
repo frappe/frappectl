@@ -1,21 +1,28 @@
 """``frappectl guide`` — a usage primer for agents.
 
-The text is static and needs no network and no site. An agent can run
-``frappectl guide`` as the first step to learn the CLI before it touches a site.
-The list of configured site profiles is the one dynamic part, and it comes from
-the local config. The guide alone therefore lets an agent map "the staging ERP"
-onto a concrete ``-s <profile>``.
+An agent can run ``frappectl guide`` as the first step to learn the CLI before
+it touches a site. Most of the text is static. Two parts are dynamic:
+
+- The configured site profiles, from the local config. With them, an agent can
+  map "the staging ERP" onto a concrete ``-s <profile>``.
+- The skills of those sites, from :mod:`frappectl.skill_index`. A skill that
+  many sites ship shows once. The guide still renders when a site cannot be
+  read.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 import typer
 
 from .. import config
+from ..skill_index import SiteSkills, fetch_skills
 
-# Replaced with the rendered profile listing. Not a str.format field: the guide
-# body contains literal braces (raw JSON examples).
+# Replaced with the rendered listings. Not str.format fields: the guide body
+# contains literal braces (raw JSON examples).
 _SITES_MARKER = "<<SITES>>"
+_SKILLS_MARKER = "<<SKILLS>>"
 
 GUIDE = r"""frappectl - an agent client for the Frappe REST API v2.
 
@@ -89,7 +96,12 @@ DISCOVER METHODS
 
 SKILLS
   A skill gives instructions for one kind of task. When a task matches a skill,
-  read it before you start, and follow it.
+  read it before you start, and follow it. Read it from a site that has it.
+
+  Skills on the configured sites. A skill without a [site list] is on all
+  sites that have skills:
+<<SKILLS>>
+
   frappectl skill list                                          # skills the site's apps ship
   frappectl skill show frappe/print-formats                     # its SKILL.md
   frappectl skill files frappe/print-formats                    # the files in its folder
@@ -103,11 +115,11 @@ RAW API
 """
 
 
-def render_sites(only: str | None = None) -> str:
-    """Indented listing of stored profiles, one site per line.
+def _profiles(only: str | None) -> tuple[dict[str, dict[str, Any]], str | None]:
+    """Stored profiles. ``only`` limits them to one profile.
 
-    ``only`` limits the listing to one profile. A scoped assistant session uses
-    it, so the agent does not learn of sites outside its scope.
+    A scoped assistant session uses ``only``, so the agent does not learn of
+    sites outside its scope.
     """
     try:
         profiles, default = config.list_profiles()
@@ -115,6 +127,12 @@ def render_sites(only: str | None = None) -> str:
         profiles, default = {}, None
     if only is not None:
         profiles = {k: v for k, v in profiles.items() if k == only}
+    return profiles, default
+
+
+def render_sites(only: str | None = None) -> str:
+    """Indented listing of stored profiles, one site per line."""
+    profiles, default = _profiles(only)
     if not profiles:
         return "    (none configured. See the auth commands below.)"
     lines = []
@@ -134,11 +152,50 @@ def render_sites(only: str | None = None) -> str:
     return "\n".join(lines)
 
 
+def render_skills(site_skills: SiteSkills) -> str:
+    """Indented listing of skills, one line for each distinct skill name."""
+    # A site with no skills would put a site list on every skill. Name it once.
+    with_skills = [p for p, skills in site_skills.skills.items() if skills]
+    without_skills = [p for p, skills in site_skills.skills.items() if not skills]
+    sites_of: dict[str, list[str]] = {}
+    description_of: dict[str, str] = {}
+    for profile, skills in site_skills.skills.items():
+        for skill in skills:
+            name = skill["name"]
+            sites_of.setdefault(name, []).append(profile)
+            if not description_of.get(name):
+                description_of[name] = skill["description"]
+
+    lines = []
+    for name in sorted(sites_of):
+        parts = [f"    - {name}"]
+        if sites_of[name] != with_skills:
+            parts.append(f"[{', '.join(sites_of[name])}]")
+        line = " ".join(parts)
+        if description_of[name]:
+            line += f": {description_of[name]}"
+        lines.append(line)
+    if not lines:
+        lines.append("    (none found)")
+    if without_skills:
+        lines.append(f"    No skills on: {', '.join(without_skills)}.")
+    if site_skills.failed:
+        lines.append(
+            f"    Could not read skills from: {', '.join(site_skills.failed)}."
+        )
+    return "\n".join(lines)
+
+
 def render_guide(only: str | None = None) -> str:
-    """The full guide, with the configured sites spliced in."""
-    return GUIDE.replace(_SITES_MARKER, render_sites(only))
+    """The full guide, with the configured sites and their skills spliced in."""
+    profiles, _ = _profiles(only)
+    sites = {name: str(info.get("site", "")) for name, info in profiles.items()}
+    skills = render_skills(fetch_skills(sites))
+    return GUIDE.replace(_SITES_MARKER, render_sites(only)).replace(
+        _SKILLS_MARKER, skills
+    )
 
 
 def guide() -> None:
-    """Print the agent guide to this CLI. It needs no site and no network."""
+    """Print the agent guide to this CLI, with the skills of each configured site."""
     typer.echo(render_guide())

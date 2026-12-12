@@ -33,3 +33,13 @@ def fake_config(tmp_path, monkeypatch):
     kr = FakeKeyring()
     monkeypatch.setattr(config, "_keyring", lambda: kr)
     return config
+
+
+@pytest.fixture(autouse=True)
+def _offline_guide_skills(request, monkeypatch):
+    """The guide reads skills from each configured site. Tests must not."""
+    if request.node.get_closest_marker("guide_network"):
+        return
+    from frappectl.commands import guide
+
+    monkeypatch.setattr(guide, "fetch_skills", lambda sites: guide.SiteSkills())
