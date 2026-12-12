@@ -53,4 +53,5 @@ addopts = "-q"
 markers = [
     "integration: end-to-end tests that hit a live Frappe site (skipped unless FRAPPE_SITE is set).",
     "httpx2(**kwargs): configure the pytest-httpx2 router, e.g. assert_all_called=False.",
+    "guide_network: let the guide read skills from the sites, instead of the offline stub.",
 ]
