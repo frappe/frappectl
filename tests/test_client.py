@@ -381,3 +381,13 @@ def test_list_doctypes_uses_link_search(httpx2_mock):
     assert params["doctype"] == "DocType"
     assert params["page_length"] == "50"
     assert json.loads(params["filters"]) == {"module": "Desk"}
+
+
+def test_run_doc_method_posts_without_trailing_slash(httpx2_mock):
+    # A trailing slash makes Frappe redirect, and the redirect downgrades the
+    # POST to a GET that submit and cancel reject with "Not permitted".
+    route = httpx2_mock.post(f"{BASE}/api/v2/document/ToDo/X/method/submit").mock(
+        return_value=httpx.Response(200, json={"data": {"docstatus": 1}})
+    )
+    client().run_doc_method("ToDo", "X", "submit")
+    assert route.called
