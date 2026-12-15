@@ -88,18 +88,11 @@ class DocumentsAPI:
     def run_method(
         self, doctype: str, name: str, method: str, params: dict[str, Any] | None = None
     ) -> Any:
+        # No trailing slash: Frappe redirects ".../method/<m>/", and the redirect
+        # turns the POST into a GET, which the server rejects as "Not permitted".
         return self._transport.request(
             "POST",
-            endpoint_path(
-                "api",
-                "v2",
-                "document",
-                doctype,
-                name,
-                "method",
-                method,
-                trailing_slash=True,
-            ),
+            endpoint_path("api", "v2", "document", doctype, name, "method", method),
             json_body=params or {},
         )
 
