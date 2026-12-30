@@ -275,7 +275,7 @@ def login(
     meta = discover(site)
     redirect = redirect_uri(port)
 
-    if client_id is None:
+    if not client_id:
         if saved_client_id and not _client_was_deleted(meta, saved_client_id, redirect):
             client_id = saved_client_id
         elif meta.registration_endpoint:
