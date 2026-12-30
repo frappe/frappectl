@@ -16,6 +16,7 @@ import urllib.request
 from collections.abc import Callable
 
 import httpx
+import httpx2
 import pytest
 
 from frappectl import oauth
@@ -195,12 +196,10 @@ def test_login_accepts_pasted_redirect_url(httpx2_mock):
     token_route = httpx2_mock.post(TOKEN).mock(return_value=_token_response())
 
     tokens = _drive_paste_login(
-        lambda state: (
-            oauth.redirect_uri(9876)
-            + "?"
-            + urllib.parse.urlencode({"code": "PASTED", "state": state})
-            + "\n"
-        )
+        lambda state: oauth.redirect_uri(9876)
+        + "?"
+        + urllib.parse.urlencode({"code": "PASTED", "state": state})
+        + "\n"
     )
 
     assert tokens.access_token == "AT"
@@ -212,11 +211,9 @@ def test_login_accepts_pasted_redirect_url_ended_by_eof(httpx2_mock):
     token_route = httpx2_mock.post(TOKEN).mock(return_value=_token_response())
 
     tokens = _drive_paste_login(
-        lambda state: (
-            oauth.redirect_uri(9876)
-            + "?"
-            + urllib.parse.urlencode({"code": "PASTED", "state": state})
-        ),
+        lambda state: oauth.redirect_uri(9876)
+        + "?"
+        + urllib.parse.urlencode({"code": "PASTED", "state": state}),
         then_eof=True,
     )
 
@@ -259,15 +256,27 @@ def test_login_uses_configured_client_without_dcr(httpx2_mock):
     assert not reg.called
 
 
+UNKNOWN_CLIENT = httpx.Response(400, json={"error": "invalid_client"})
+UNKNOWN_CLIENT_UP_TO_V16 = httpx.Response(
+    403,
+    json={
+        "exc_type": "PermissionError",
+        "_server_messages": '["{\\"message\\": \\"User <strong>Guest</strong> does not '
+        "have doctype access via role permission for document "
+        '<strong>OAuth Client</strong>\\"}"]',
+    },
+)
+
+
 def _token_endpoint_knowing(
-    *client_ids: str,
+    *client_ids: str, unknown_client: httpx.Response = UNKNOWN_CLIENT
 ) -> Callable[[httpx.Request], httpx.Response]:
     """A token endpoint that, like Frappe's, checks the client before the code."""
 
     def respond(request: httpx.Request) -> httpx.Response:
         form = dict(urllib.parse.parse_qsl(request.content.decode()))
         if form["client_id"] not in client_ids:
-            return httpx.Response(400, json={"error": "invalid_client"})
+            return unknown_client
         if form["code"] != "AUTHCODE":
             return httpx.Response(400, json={"error": "invalid_grant"})
         return _token_response()
@@ -277,14 +286,22 @@ def _token_endpoint_knowing(
 
 @pytest.mark.httpx2(assert_all_called=False)
 @pytest.mark.parametrize(
-    ("known_to_site", "expected"),
-    [(("saved", "new"), "saved"), (("new",), "new")],
-    ids=["reuses-live-client", "replaces-deleted-client"],
+    ("known_to_site", "unknown_client", "expected"),
+    [
+        (("saved", "new"), UNKNOWN_CLIENT, "saved"),
+        (("new",), UNKNOWN_CLIENT, "new"),
+        (("new",), UNKNOWN_CLIENT_UP_TO_V16, "new"),
+    ],
+    ids=["reuses-live", "replaces-deleted", "replaces-deleted-up-to-v16"],
 )
-def test_login_with_saved_client(httpx2_mock, known_to_site, expected):
+def test_login_with_saved_client(httpx2_mock, known_to_site, unknown_client, expected):
     httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata())
     reg = httpx2_mock.post(REGISTER).respond(200, json={"client_id": "new"})
-    httpx2_mock.post(TOKEN).mock(side_effect=_token_endpoint_knowing(*known_to_site))
+    httpx2_mock.post(TOKEN).mock(
+        side_effect=_token_endpoint_knowing(
+            *known_to_site, unknown_client=unknown_client
+        )
+    )
 
     tokens, client_id, captured = _drive_login(saved_client_id="saved")
 
@@ -294,12 +311,19 @@ def test_login_with_saved_client(httpx2_mock, known_to_site, expected):
 
 
 @pytest.mark.httpx2(assert_all_called=False)
-def test_login_keeps_saved_client_when_check_is_inconclusive(httpx2_mock):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(403, text="<html>"),
+        httpx.Response(403, json={"exc_type": "PermissionError"}),
+        httpx2.ConnectError("unreachable"),
+    ],
+    ids=["html", "other-permission-error", "unreachable"],
+)
+def test_login_keeps_saved_client_when_check_is_inconclusive(httpx2_mock, answer):
     httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata())
     reg = httpx2_mock.post(REGISTER).respond(200, json={"client_id": "new"})
-    httpx2_mock.post(TOKEN).mock(
-        side_effect=[httpx.Response(403, text="<html>"), _token_response()]
-    )
+    httpx2_mock.post(TOKEN).mock(side_effect=[answer, _token_response()])
 
     _, client_id, _ = _drive_login(saved_client_id="saved")
 

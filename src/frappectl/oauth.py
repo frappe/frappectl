@@ -12,11 +12,12 @@ cover is Frappe-specific and lives here:
 1. **Discover** the authorization-server metadata
    (``/.well-known/oauth-authorization-server``), falling back to Frappe's known
    endpoint paths when discovery 404s.
-2. **Resolve a client_id.** If the metadata advertises a registration endpoint,
-   dynamically register a *public* client (RFC 7591) whose one redirect URI is
-   our fixed loopback URL, and hand the ``client_id`` back to the caller to
-   persist. Otherwise the caller must supply a pre-registered public client id.
-   A persisted id is reused only while the site still recognises it.
+2. **Resolve a client_id.** Use the id the caller supplies. Otherwise reuse the
+   one saved from an earlier login while the site still recognises it. Otherwise,
+   if the metadata advertises a registration endpoint, dynamically register a
+   *public* client (RFC 7591) whose one redirect URI is our fixed loopback URL,
+   and hand the ``client_id`` back to the caller to persist. Failing all that,
+   the caller must supply a pre-registered public client id.
 3. Catch the browser **redirect** on a one-shot loopback server, or accept the
    redirect URL pasted into the terminal when the browser runs on another
    machine (an SSH session), where the loopback is unreachable.
@@ -327,9 +328,11 @@ def _client_was_deleted(meta: Metadata, client_id: str, redirect: str) -> bool:
 
     The authorize endpoint reports an unknown client only in the browser, so the
     login would hang until it timed out. The token endpoint checks the client
-    before the code, so a made-up code gets ``invalid_client`` for an unknown
-    client and ``invalid_grant`` for a known one. Any other answer is
-    inconclusive and keeps the saved client.
+    before the code, so a made-up code gets ``invalid_grant`` for a known client.
+    For an unknown one Frappe answers ``invalid_client``, or up to v16 a server
+    message about the ``OAuth Client`` record. Authlib would take the latter for a
+    token, hence the raw request. Any other answer is inconclusive and keeps the
+    saved client.
     """
     try:
         with httpx2.Client(timeout=_HTTP_TIMEOUT, follow_redirects=True) as client:
@@ -347,7 +350,10 @@ def _client_was_deleted(meta: Metadata, client_id: str, redirect: str) -> bool:
     except httpx2.HTTPError:
         return False
     payload = _json_or_none(resp)
-    return isinstance(payload, dict) and payload.get("error") == "invalid_client"
+    return isinstance(payload, dict) and (
+        payload.get("error") == "invalid_client"
+        or "OAuth Client" in str(payload.get("_server_messages"))
+    )
 
 
 def _await_redirect(
