@@ -330,9 +330,9 @@ def _client_was_deleted(meta: Metadata, client_id: str, redirect: str) -> bool:
     login would hang until it timed out. The token endpoint checks the client
     before the code, so a made-up code gets ``invalid_grant`` for a known client.
     For an unknown one Frappe answers ``invalid_client``, or up to v16 a server
-    message about the ``OAuth Client`` record. Authlib would take the latter for a
-    token, hence the raw request. Any other answer is inconclusive and keeps the
-    saved client.
+    message about the ``OAuth Client`` record, translated unless we ask for
+    English. Authlib would take the latter for a token, hence the raw request. Any
+    other answer is inconclusive and keeps the saved client.
     """
     try:
         with httpx2.Client(timeout=_HTTP_TIMEOUT, follow_redirects=True) as client:
@@ -345,7 +345,7 @@ def _client_was_deleted(meta: Metadata, client_id: str, redirect: str) -> bool:
                     "code": "client-check",
                     "code_verifier": secrets.token_urlsafe(48),
                 },
-                headers={"Accept": "application/json"},
+                headers={"Accept": "application/json", "Accept-Language": "en"},
             )
     except httpx2.HTTPError:
         return False

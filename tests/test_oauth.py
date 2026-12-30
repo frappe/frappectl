@@ -8,6 +8,7 @@ bypasses respx and reaches the real one-shot server.
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -256,27 +257,41 @@ def test_login_uses_configured_client_without_dcr(httpx2_mock):
     assert not reg.called
 
 
-UNKNOWN_CLIENT = httpx.Response(400, json={"error": "invalid_client"})
-UNKNOWN_CLIENT_UP_TO_V16 = httpx.Response(
-    403,
-    json={
-        "exc_type": "PermissionError",
-        "_server_messages": '["{\\"message\\": \\"User <strong>Guest</strong> does not '
-        "have doctype access via role permission for document "
-        '<strong>OAuth Client</strong>\\"}"]',
-    },
-)
+def _unknown_client(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(400, json={"error": "invalid_client"})
+
+
+def _unknown_client_up_to_v16(request: httpx.Request) -> httpx.Response:
+    """The answer of a German site, which speaks English only when asked to."""
+    if request.headers.get("accept-language") == "en":
+        message = (
+            "User <strong>Guest</strong> does not have doctype access via role "
+            "permission for document <strong>OAuth Client</strong>"
+        )
+    else:
+        message = (
+            "Benutzer <strong>Guest</strong> hat keinen Doctype-Zugriff über die "
+            "Rollenberechtigung für Dokument <strong>OAuth-Client</strong>."
+        )
+    return httpx.Response(
+        403,
+        json={
+            "exc_type": "PermissionError",
+            "_server_messages": json.dumps([json.dumps({"message": message})]),
+        },
+    )
 
 
 def _token_endpoint_knowing(
-    *client_ids: str, unknown_client: httpx.Response = UNKNOWN_CLIENT
+    *client_ids: str,
+    unknown_client: Callable[[httpx.Request], httpx.Response] = _unknown_client,
 ) -> Callable[[httpx.Request], httpx.Response]:
     """A token endpoint that, like Frappe's, checks the client before the code."""
 
     def respond(request: httpx.Request) -> httpx.Response:
         form = dict(urllib.parse.parse_qsl(request.content.decode()))
         if form["client_id"] not in client_ids:
-            return unknown_client
+            return unknown_client(request)
         if form["code"] != "AUTHCODE":
             return httpx.Response(400, json={"error": "invalid_grant"})
         return _token_response()
@@ -288,9 +303,9 @@ def _token_endpoint_knowing(
 @pytest.mark.parametrize(
     ("known_to_site", "unknown_client", "expected"),
     [
-        (("saved", "new"), UNKNOWN_CLIENT, "saved"),
-        (("new",), UNKNOWN_CLIENT, "new"),
-        (("new",), UNKNOWN_CLIENT_UP_TO_V16, "new"),
+        (("saved", "new"), _unknown_client, "saved"),
+        (("new",), _unknown_client, "new"),
+        (("new",), _unknown_client_up_to_v16, "new"),
     ],
     ids=["reuses-live", "replaces-deleted", "replaces-deleted-up-to-v16"],
 )
