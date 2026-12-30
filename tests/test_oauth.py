@@ -195,10 +195,12 @@ def test_login_accepts_pasted_redirect_url(httpx2_mock):
     token_route = httpx2_mock.post(TOKEN).mock(return_value=_token_response())
 
     tokens = _drive_paste_login(
-        lambda state: oauth.redirect_uri(9876)
-        + "?"
-        + urllib.parse.urlencode({"code": "PASTED", "state": state})
-        + "\n"
+        lambda state: (
+            oauth.redirect_uri(9876)
+            + "?"
+            + urllib.parse.urlencode({"code": "PASTED", "state": state})
+            + "\n"
+        )
     )
 
     assert tokens.access_token == "AT"
@@ -210,9 +212,11 @@ def test_login_accepts_pasted_redirect_url_ended_by_eof(httpx2_mock):
     token_route = httpx2_mock.post(TOKEN).mock(return_value=_token_response())
 
     tokens = _drive_paste_login(
-        lambda state: oauth.redirect_uri(9876)
-        + "?"
-        + urllib.parse.urlencode({"code": "PASTED", "state": state}),
+        lambda state: (
+            oauth.redirect_uri(9876)
+            + "?"
+            + urllib.parse.urlencode({"code": "PASTED", "state": state})
+        ),
         then_eof=True,
     )
 
@@ -253,6 +257,68 @@ def test_login_uses_configured_client_without_dcr(httpx2_mock):
     assert client_id == "fixed-pub"
     assert tokens.access_token == "AT"
     assert not reg.called
+
+
+def _token_endpoint_knowing(
+    *client_ids: str,
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A token endpoint that, like Frappe's, checks the client before the code."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        form = dict(urllib.parse.parse_qsl(request.content.decode()))
+        if form["client_id"] not in client_ids:
+            return httpx.Response(400, json={"error": "invalid_client"})
+        if form["code"] != "AUTHCODE":
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        return _token_response()
+
+    return respond
+
+
+@pytest.mark.httpx2(assert_all_called=False)
+@pytest.mark.parametrize(
+    ("known_to_site", "expected"),
+    [(("saved", "new"), "saved"), (("new",), "new")],
+    ids=["reuses-live-client", "replaces-deleted-client"],
+)
+def test_login_with_saved_client(httpx2_mock, known_to_site, expected):
+    httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata())
+    reg = httpx2_mock.post(REGISTER).respond(200, json={"client_id": "new"})
+    httpx2_mock.post(TOKEN).mock(side_effect=_token_endpoint_knowing(*known_to_site))
+
+    tokens, client_id, captured = _drive_login(saved_client_id="saved")
+
+    assert tokens.access_token == "AT"
+    assert client_id == captured["client_id"] == expected
+    assert reg.called == (expected == "new")
+
+
+@pytest.mark.httpx2(assert_all_called=False)
+def test_login_keeps_saved_client_when_check_is_inconclusive(httpx2_mock):
+    httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata())
+    reg = httpx2_mock.post(REGISTER).respond(200, json={"client_id": "new"})
+    httpx2_mock.post(TOKEN).mock(
+        side_effect=[httpx.Response(403, text="<html>"), _token_response()]
+    )
+
+    _, client_id, _ = _drive_login(saved_client_id="saved")
+
+    assert client_id == "saved"
+    assert not reg.called
+
+
+def test_login_with_deleted_client_and_no_dcr_errors(httpx2_mock):
+    httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata(with_registration=False))
+    httpx2_mock.post(TOKEN).mock(side_effect=_token_endpoint_knowing())
+
+    with pytest.raises(oauth.OAuthError, match="--client-id"):
+        oauth.login(
+            SITE,
+            port=next(_next_port),
+            saved_client_id="saved",
+            open_browser=False,
+            timeout=5,
+        )
 
 
 def test_login_without_client_or_dcr_errors(httpx2_mock):
