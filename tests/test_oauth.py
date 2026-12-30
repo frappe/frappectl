@@ -8,6 +8,7 @@ bypasses respx and reaches the real one-shot server.
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -16,6 +17,7 @@ import urllib.request
 from collections.abc import Callable
 
 import httpx
+import httpx2
 import pytest
 
 from frappectl import oauth
@@ -253,6 +255,109 @@ def test_login_uses_configured_client_without_dcr(httpx2_mock):
     assert client_id == "fixed-pub"
     assert tokens.access_token == "AT"
     assert not reg.called
+
+
+def _unknown_client(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(400, json={"error": "invalid_client"})
+
+
+def _unknown_client_up_to_v16(request: httpx.Request) -> httpx.Response:
+    """The answer of a German site, which speaks English only when asked to."""
+    if request.headers.get("accept-language") == "en":
+        message = (
+            "User <strong>Guest</strong> does not have doctype access via role "
+            "permission for document <strong>OAuth Client</strong>"
+        )
+    else:
+        message = (
+            "Benutzer <strong>Guest</strong> hat keinen Doctype-Zugriff über die "
+            "Rollenberechtigung für Dokument <strong>OAuth-Client</strong>."
+        )
+    return httpx.Response(
+        403,
+        json={
+            "exc_type": "PermissionError",
+            "_server_messages": json.dumps([json.dumps({"message": message})]),
+        },
+    )
+
+
+def _token_endpoint_knowing(
+    *client_ids: str,
+    unknown_client: Callable[[httpx.Request], httpx.Response] = _unknown_client,
+) -> Callable[[httpx.Request], httpx.Response]:
+    """A token endpoint that, like Frappe's, checks the client before the code."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        form = dict(urllib.parse.parse_qsl(request.content.decode()))
+        if form["client_id"] not in client_ids:
+            return unknown_client(request)
+        if form["code"] != "AUTHCODE":
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        return _token_response()
+
+    return respond
+
+
+@pytest.mark.httpx2(assert_all_called=False)
+@pytest.mark.parametrize(
+    ("known_to_site", "unknown_client", "expected"),
+    [
+        (("saved", "new"), _unknown_client, "saved"),
+        (("new",), _unknown_client, "new"),
+        (("new",), _unknown_client_up_to_v16, "new"),
+    ],
+    ids=["reuses-live", "replaces-deleted", "replaces-deleted-up-to-v16"],
+)
+def test_login_with_saved_client(httpx2_mock, known_to_site, unknown_client, expected):
+    httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata())
+    reg = httpx2_mock.post(REGISTER).respond(200, json={"client_id": "new"})
+    httpx2_mock.post(TOKEN).mock(
+        side_effect=_token_endpoint_knowing(
+            *known_to_site, unknown_client=unknown_client
+        )
+    )
+
+    tokens, client_id, captured = _drive_login(saved_client_id="saved")
+
+    assert tokens.access_token == "AT"
+    assert client_id == captured["client_id"] == expected
+    assert reg.called == (expected == "new")
+
+
+@pytest.mark.httpx2(assert_all_called=False)
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(403, text="<html>"),
+        httpx.Response(403, json={"exc_type": "PermissionError"}),
+        httpx2.ConnectError("unreachable"),
+    ],
+    ids=["html", "other-permission-error", "unreachable"],
+)
+def test_login_keeps_saved_client_when_check_is_inconclusive(httpx2_mock, answer):
+    httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata())
+    reg = httpx2_mock.post(REGISTER).respond(200, json={"client_id": "new"})
+    httpx2_mock.post(TOKEN).mock(side_effect=[answer, _token_response()])
+
+    _, client_id, _ = _drive_login(saved_client_id="saved")
+
+    assert client_id == "saved"
+    assert not reg.called
+
+
+def test_login_with_deleted_client_and_no_dcr_errors(httpx2_mock):
+    httpx2_mock.get(WELL_KNOWN).respond(200, json=_metadata(with_registration=False))
+    httpx2_mock.post(TOKEN).mock(side_effect=_token_endpoint_knowing())
+
+    with pytest.raises(oauth.OAuthError, match="--client-id"):
+        oauth.login(
+            SITE,
+            port=next(_next_port),
+            saved_client_id="saved",
+            open_browser=False,
+            timeout=5,
+        )
 
 
 def test_login_without_client_or_dcr_errors(httpx2_mock):

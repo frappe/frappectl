@@ -183,10 +183,6 @@ def _login_oauth(
     read_only: bool,
 ) -> None:
     """Run the OAuth browser flow, verify identity, and persist the tokens."""
-    # Reuse a client id already registered for this profile so re-logins don't
-    # litter the site with new OAuth Client rows; an explicit --client-id wins.
-    resolved_client_id = client_id or config.oauth_client_id(profile)
-
     paste = sys.stdin if oauth.PASTE_SUPPORTED else None
 
     def announce(url: str) -> None:
@@ -205,7 +201,9 @@ def _login_oauth(
     try:
         tokens, used_client_id = oauth.login(
             norm_site,
-            client_id=resolved_client_id,
+            client_id=client_id,
+            # Reused so re-logins don't litter the site with OAuth Client rows.
+            saved_client_id=config.oauth_client_id(profile),
             port=oauth_port,
             announce=announce,
             paste=paste,

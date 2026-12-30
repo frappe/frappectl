@@ -12,10 +12,12 @@ cover is Frappe-specific and lives here:
 1. **Discover** the authorization-server metadata
    (``/.well-known/oauth-authorization-server``), falling back to Frappe's known
    endpoint paths when discovery 404s.
-2. **Resolve a client_id.** If the metadata advertises a registration endpoint,
-   dynamically register a *public* client (RFC 7591) whose one redirect URI is
-   our fixed loopback URL, and hand the ``client_id`` back to the caller to
-   persist. Otherwise the caller must supply a pre-registered public client id.
+2. **Resolve a client_id.** Use the id the caller supplies. Otherwise reuse the
+   one saved from an earlier login while the site still recognises it. Otherwise,
+   if the metadata advertises a registration endpoint, dynamically register a
+   *public* client (RFC 7591) whose one redirect URI is our fixed loopback URL,
+   and hand the ``client_id`` back to the caller to persist. Failing all that,
+   the caller must supply a pre-registered public client id.
 3. Catch the browser **redirect** on a one-shot loopback server, or accept the
    redirect URL pasted into the terminal when the browser runs on another
    machine (an SSH session), where the loopback is unreachable.
@@ -248,6 +250,7 @@ def login(
     client_id: str | None = None,
     port: int = DEFAULT_LOOPBACK_PORT,
     *,
+    saved_client_id: str | None = None,
     open_browser: bool = True,
     timeout: float = LOGIN_TIMEOUT,
     announce: Callable[[str], None] | None = None,
@@ -255,9 +258,10 @@ def login(
 ) -> tuple[Tokens, str]:
     """Run the full authorization-code + PKCE flow. Return ``(tokens, client_id)``.
 
-    ``client_id`` is resolved automatically: dynamic registration when the site
-    advertises it, otherwise the supplied value. The resolved id is returned so
-    the caller can persist it and reuse it on later logins.
+    A supplied ``client_id`` is used as is. Otherwise ``saved_client_id``, from an
+    earlier login, is reused unless the site has since deleted that client, and
+    failing that a new client is dynamically registered. The resolved id is
+    returned so the caller can persist it and reuse it on later logins.
 
     ``paste`` is a stream (the terminal) watched alongside the loopback. The
     first line read from it, or text ended by EOF, is taken as the redirect URL,
@@ -271,13 +275,15 @@ def login(
     meta = discover(site)
     redirect = redirect_uri(port)
 
-    if client_id is None:
-        if meta.registration_endpoint:
+    if not client_id:
+        if saved_client_id and not _client_was_deleted(meta, saved_client_id, redirect):
+            client_id = saved_client_id
+        elif meta.registration_endpoint:
             client_id = register_client(meta, redirect)
         else:
             raise OAuthError(
                 f"{site} does not advertise dynamic client registration and no "
-                "client id was configured. Pass --client-id <id> for a public "
+                "working client id is saved. Pass --client-id <id> for a public "
                 "OAuth client already registered on the site with the redirect "
                 f"URI {redirect}."
             )
@@ -315,6 +321,39 @@ def login(
         raise OAuthError(f"Could not reach the token endpoint: {e}") from e
 
     return _tokens_from(token), client_id
+
+
+def _client_was_deleted(meta: Metadata, client_id: str, redirect: str) -> bool:
+    """Whether the site no longer recognises ``client_id``.
+
+    The authorize endpoint reports an unknown client only in the browser, so the
+    login would hang until it timed out. The token endpoint checks the client
+    before the code, so a made-up code gets ``invalid_grant`` for a known client.
+    For an unknown one Frappe answers ``invalid_client``, or up to v16 a server
+    message about the ``OAuth Client`` record, translated unless we ask for
+    English. Authlib would take the latter for a token, hence the raw request. Any
+    other answer is inconclusive and keeps the saved client.
+    """
+    try:
+        with httpx2.Client(timeout=_HTTP_TIMEOUT, follow_redirects=True) as client:
+            resp = client.post(
+                meta.token_endpoint,
+                data={
+                    "grant_type": "authorization_code",
+                    "client_id": client_id,
+                    "redirect_uri": redirect,
+                    "code": "client-check",
+                    "code_verifier": secrets.token_urlsafe(48),
+                },
+                headers={"Accept": "application/json", "Accept-Language": "en"},
+            )
+    except httpx2.HTTPError:
+        return False
+    payload = _json_or_none(resp)
+    return isinstance(payload, dict) and (
+        payload.get("error") == "invalid_client"
+        or "OAuth Client" in str(payload.get("_server_messages"))
+    )
 
 
 def _await_redirect(
